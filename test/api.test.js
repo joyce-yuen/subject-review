@@ -32,6 +32,13 @@ async function api(url, options = {}) {
   return { status: response.status, data };
 }
 
+test("health reports whether AI drafting is configured", async () => {
+  const { status, data } = await api("/api/health");
+  assert.equal(status, 200);
+  assert.equal(data.ok, true);
+  assert.equal(typeof data.aiGeneration, "boolean");
+});
+
 test("seeded Physics concept is ready for students", async () => {
   const { data: subjects } = await api("/api/subjects");
   const physics = subjects.find((subject) => subject.name === "Physics");

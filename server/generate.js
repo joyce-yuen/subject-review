@@ -80,14 +80,89 @@ export function generateFallbackQuestion(conceptText, subjectName = "this topic"
   };
 }
 
+const DASHSCOPE_REGIONS = {
+  hongkong: "https://cn-hongkong.dashscope.aliyuncs.com/compatible-mode/v1",
+  singapore: "https://dashscope-intl.aliyuncs.com/compatible-mode/v1",
+  beijing: "https://dashscope.aliyuncs.com/compatible-mode/v1",
+  us: "https://dashscope-us.aliyuncs.com/compatible-mode/v1",
+};
+
+const DASHSCOPE_REGION_ALIASES = {
+  hk: "hongkong",
+  "hong-kong": "hongkong",
+  "cn-hongkong": "hongkong",
+  sg: "singapore",
+  intl: "singapore",
+  international: "singapore",
+  cn: "beijing",
+  china: "beijing",
+  "cn-beijing": "beijing",
+  virginia: "us",
+  "us-virginia": "us",
+  "us-east": "us",
+  "us-east-1": "us",
+};
+
+const DEFAULT_DASHSCOPE_REGION = "hongkong";
+const DEFAULT_DASHSCOPE_MODEL = "qwen-plus";
+const OPENAI_CHAT_URL = "https://api.openai.com/v1/chat/completions";
+const OPENAI_MODEL = "gpt-4o-mini";
+const AI_TIMEOUT_MS = 15000;
+
 export async function generateQuestion(conceptText, subjectName) {
-  const ai = await generateWithOpenAI(conceptText, subjectName);
+  const ai = await generateWithAi(conceptText, subjectName);
   if (ai) return ai;
   return generateFallbackQuestion(conceptText, subjectName);
 }
 
+export function hasAlibabaKey() {
+  return Boolean(dashscopeApiKey());
+}
+
 export function hasOpenAiKey() {
   return Boolean(process.env.OPENAI_API_KEY);
+}
+
+export function hasAiGeneration() {
+  return hasAlibabaKey() || hasOpenAiKey();
+}
+
+export function resolveAlibabaBaseUrl() {
+  const custom = String(process.env.DASHSCOPE_BASE_URL || "").trim();
+  if (custom) return stripTrailingSlashes(custom);
+  return DASHSCOPE_REGIONS[normalizeDashscopeRegion()] || DASHSCOPE_REGIONS[DEFAULT_DASHSCOPE_REGION];
+}
+
+export function resolveAlibabaModel() {
+  return String(process.env.DASHSCOPE_MODEL || "").trim() || DEFAULT_DASHSCOPE_MODEL;
+}
+
+export function parseAiJson(content) {
+  const text = String(content || "").trim();
+  if (!text) throw new Error("AI response was empty");
+
+  const candidates = [];
+  const fenced = /```(?:json)?\s*([\s\S]*?)```/i.exec(text);
+  if (fenced) candidates.push(fenced[1].trim());
+  candidates.push(text);
+  const start = text.indexOf("{");
+  const end = text.lastIndexOf("}");
+  if (start !== -1 && end > start) {
+    candidates.push(text.slice(start, end + 1));
+  }
+
+  let lastError;
+  const seen = new Set();
+  for (const candidate of candidates) {
+    if (!candidate || seen.has(candidate)) continue;
+    seen.add(candidate);
+    try {
+      return JSON.parse(candidate);
+    } catch (err) {
+      lastError = err;
+    }
+  }
+  throw lastError || new Error("Could not parse AI JSON");
 }
 
 function cleanStatement(text) {
@@ -210,59 +285,137 @@ function escapeRegExp(text) {
   return text.replace(/[.*+?^${}()|[\]\\]/g, "\\$&");
 }
 
-async function generateWithOpenAI(conceptText, subjectName) {
-  const apiKey = process.env.OPENAI_API_KEY;
-  if (!apiKey) return null;
+function dashscopeApiKey() {
+  return String(process.env.DASHSCOPE_API_KEY || "").trim();
+}
 
-  const controller = new AbortController();
-  const timer = setTimeout(() => controller.abort(), 15000);
+function normalizeDashscopeRegion() {
+  const raw = String(process.env.DASHSCOPE_REGION || DEFAULT_DASHSCOPE_REGION)
+    .trim()
+    .toLowerCase()
+    .replace(/[_\s]+/g, "-");
+  return DASHSCOPE_REGION_ALIASES[raw] || raw || DEFAULT_DASHSCOPE_REGION;
+}
+
+function stripTrailingSlashes(url) {
+  return url.replace(/\/+$/, "");
+}
+
+function chatCompletionsUrl(baseUrl) {
+  const trimmed = stripTrailingSlashes(baseUrl);
+  return trimmed.endsWith("/chat/completions")
+    ? trimmed
+    : `${trimmed}/chat/completions`;
+}
+
+async function generateWithAi(conceptText, subjectName) {
+  if (hasAlibabaKey()) {
+    return generateWithCompatibleChat({
+      url: chatCompletionsUrl(resolveAlibabaBaseUrl()),
+      apiKey: dashscopeApiKey(),
+      model: resolveAlibabaModel(),
+      conceptText,
+      subjectName,
+      retryWithoutJsonFormat: true,
+    });
+  }
+  if (hasOpenAiKey()) {
+    return generateWithCompatibleChat({
+      url: OPENAI_CHAT_URL,
+      apiKey: process.env.OPENAI_API_KEY,
+      model: OPENAI_MODEL,
+      conceptText,
+      subjectName,
+      retryWithoutJsonFormat: true,
+    });
+  }
+  return null;
+}
+
+function chatMessages(conceptText, subjectName) {
+  return [
+    {
+      role: "system",
+      content:
+        "You write short multiple-choice questions for school students. Return JSON with keys prompt, correct, distractors. distractors must be an array of exactly 3 plausible wrong answers. Do not number the options. Keep language simple.",
+    },
+    {
+      role: "user",
+      content: `Subject: ${subjectName}\nConcept to test: ${conceptText}\nWrite one question with 4 options (1 correct, 3 wrong).`,
+    },
+  ];
+}
+
+async function generateWithCompatibleChat({
+  url,
+  apiKey,
+  model,
+  conceptText,
+  subjectName,
+  retryWithoutJsonFormat,
+}) {
+  const body = {
+    model,
+    temperature: 0.6,
+    messages: chatMessages(conceptText, subjectName),
+  };
+
+  let content = await fetchChatContent(url, apiKey, {
+    ...body,
+    response_format: { type: "json_object" },
+  });
+  if (content === undefined && retryWithoutJsonFormat) {
+    content = await fetchChatContent(url, apiKey, body);
+  }
+  if (!content) return null;
+
   try {
-    const response = await fetch("https://api.openai.com/v1/chat/completions", {
+    return questionFromAiJson(parseAiJson(content));
+  } catch {
+    return null;
+  }
+}
+
+async function fetchChatContent(url, apiKey, body) {
+  const controller = new AbortController();
+  const timer = setTimeout(() => controller.abort(), AI_TIMEOUT_MS);
+  try {
+    const response = await fetch(url, {
       method: "POST",
       headers: {
         Authorization: `Bearer ${apiKey}`,
         "Content-Type": "application/json",
       },
       signal: controller.signal,
-      body: JSON.stringify({
-        model: "gpt-4o-mini",
-        temperature: 0.6,
-        response_format: { type: "json_object" },
-        messages: [
-          {
-            role: "system",
-            content:
-              "You write short multiple-choice questions for school students. Return JSON with keys prompt, correct, distractors. distractors must be an array of exactly 3 plausible wrong answers. Do not number the options. Keep language simple.",
-          },
-          {
-            role: "user",
-            content: `Subject: ${subjectName}\nConcept to test: ${conceptText}\nWrite one question with 4 options (1 correct, 3 wrong).`,
-          },
-        ],
-      }),
+      body: JSON.stringify(body),
     });
-    if (!response.ok) return null;
+    if (!response.ok) return undefined;
     const payload = await response.json();
     const content = payload?.choices?.[0]?.message?.content;
-    if (!content) return null;
-    const parsed = JSON.parse(content);
-    const options = normalizeOptions(
-      shuffle([
-        { text: String(parsed.correct), isCorrect: true },
-        ...parsed.distractors.slice(0, 3).map((text) => ({
-          text: String(text),
-          isCorrect: false,
-        })),
-      ]),
-    );
-    return {
-      prompt: String(parsed.prompt || "").trim() || "Which statement is correct?",
-      options,
-      generatedBy: "ai",
-    };
+    return content || null;
   } catch {
     return null;
   } finally {
     clearTimeout(timer);
   }
+}
+
+function questionFromAiJson(parsed) {
+  const distractors = Array.isArray(parsed.distractors)
+    ? parsed.distractors.slice(0, 3)
+    : [];
+  const options = normalizeOptions(
+    shuffle([
+      { text: String(parsed.correct), isCorrect: true },
+      ...distractors.map((text) => ({
+        text: String(text),
+        isCorrect: false,
+      })),
+    ]),
+  );
+  return {
+    prompt: String(parsed.prompt || "").trim() || "Which statement is correct?",
+    options,
+    generatedBy: "ai",
+  };
 }

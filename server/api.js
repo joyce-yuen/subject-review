@@ -1,6 +1,6 @@
 import { Router } from "express";
 import { findById, removeById } from "./store.js";
-import { generateQuestion, hasOpenAiKey, normalizeOptions, shuffle } from "./generate.js";
+import { generateQuestion, hasAiGeneration, normalizeOptions, shuffle } from "./generate.js";
 import { id, now } from "./ids.js";
 
 export function createApi(store) {
@@ -10,7 +10,7 @@ export function createApi(store) {
     res.json({
       ok: true,
       node: process.version,
-      aiGeneration: hasOpenAiKey(),
+      aiGeneration: hasAiGeneration(),
     });
   });
 
