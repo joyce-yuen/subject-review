@@ -1,0 +1,18 @@
+{
+  "name": "study-review",
+  "version": "1.0.0",
+  "private": true,
+  "description": "A kid-friendly study review app for parents and students",
+  "engines": {
+    "node": ">=20.0.0"
+  },
+  "type": "module",
+  "scripts": {
+    "start": "node server/index.js",
+    "test": "node --test test/*.test.js",
+    "reset-data": "node server/reset-data.js"
+  },
+  "dependencies": {
+    "express": "^4.21.2"
+  }
+}
