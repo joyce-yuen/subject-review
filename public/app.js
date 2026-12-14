@@ -119,7 +119,7 @@ function renderTeacherHome() {
       <p class="lede">Create a subject, then add concepts. Each concept gets a 4-option question you can edit before students see it.${
         state.health.aiGeneration
           ? " AI question drafting is on."
-          : " Questions are drafted with the built-in generator until you add an OpenAI key."
+          : " Questions are drafted with the built-in generator until you add an Alibaba (DashScope) or OpenAI key."
       }</p>
       <div class="card">
         <form id="subject-form" class="stack">

@@ -54,13 +54,40 @@ You can try **I'm a student** immediately, or open **I'm the teacher** to add mo
 
 The app works with no API key. New questions are drafted by a built-in generator, and you can always edit them.
 
-To use OpenAI instead when a key is available:
+To draft questions with **Alibaba Cloud Model Studio** (DashScope, Qwen models):
 
 1. Copy `.env.example` to `.env` in the project folder.
-2. Set `OPENAI_API_KEY` to your key.
-3. Restart `npm start`.
+2. Set `DASHSCOPE_API_KEY` to your Model Studio API key. Do not commit `.env`.
+3. Set the region that matches the key (keys are region-specific). Default is Hong Kong.
+4. Restart `npm start`.
 
-If the API call fails, the app falls back to the built-in generator.
+| Setting | Default | Meaning |
+| --- | --- | --- |
+| `DASHSCOPE_API_KEY` | (unset) | Alibaba Cloud Model Studio API key, sent as a Bearer token |
+| `DASHSCOPE_REGION` | `hongkong` | Picks a shared DashScope base URL |
+| `DASHSCOPE_BASE_URL` | (unset) | Full custom OpenAI-compatible base URL; overrides the region |
+| `DASHSCOPE_MODEL` | `qwen-plus` | Qwen model name |
+
+`DASHSCOPE_REGION` values and the shared DashScope OpenAI-compatible base URLs:
+
+| Region | Base URL |
+| --- | --- |
+| `hongkong` | `https://cn-hongkong.dashscope.aliyuncs.com/compatible-mode/v1` |
+| `singapore` | `https://dashscope-intl.aliyuncs.com/compatible-mode/v1` |
+| `beijing` | `https://dashscope.aliyuncs.com/compatible-mode/v1` |
+| `us` | `https://dashscope-us.aliyuncs.com/compatible-mode/v1` |
+
+If you have a **workspace-specific** Model Studio domain (for example `https://<workspace-id>.cn-hongkong.maas.aliyuncs.com/compatible-mode/v1`), put that full URL in `DASHSCOPE_BASE_URL` instead of using the region list.
+
+Existing OpenAI setups still work: if `OPENAI_API_KEY` is set and `DASHSCOPE_API_KEY` is not, the app calls `gpt-4o-mini`. If both keys are set, Alibaba is used.
+
+If the AI call fails, the app falls back to the built-in generator.
+
+**How to tell whether AI drafting is active**
+
+- Open **I'm the teacher**. The intro should say **AI question drafting is on.** If no key is loaded, it says questions are drafted with the built-in generator until you add an Alibaba (DashScope) or OpenAI key.
+- Or open [http://localhost:3000/api/health](http://localhost:3000/api/health). `"aiGeneration": true` means a key is configured (Alibaba or OpenAI). Restart after editing `.env`.
+- On **Review question**, drafts from a successful AI call are labelled `Drafted by ai`. Fallback drafts say `Drafted by fallback`.
 
 ## Other commands
 
@@ -74,7 +101,7 @@ npm run reset-data
 ## How question generation works
 
 1. When you save a concept, the server drafts a question with exactly four options (one correct, three distractors) and stores it as a **draft**.
-2. If `OPENAI_API_KEY` is set, it asks `gpt-4o-mini` for a short student-friendly question in JSON. That is optional.
+2. If `DASHSCOPE_API_KEY` is set, it asks Qwen (`qwen-plus` by default) on Alibaba Cloud Model Studio's OpenAI-compatible chat API. If that key is not set but `OPENAI_API_KEY` is, it asks `gpt-4o-mini`. Both are optional.
 3. Otherwise it uses the fallback generator: the concept statement is the correct option, and distractors come from negation, common antonyms (for example vector/scalar), and related mix-ups.
 4. On **Review question**, you can edit the prompt and options, pick the correct answer, regenerate, or **Approve for students**.
 5. Students only receive **approved** questions. The quiz API does not tell the browser which option is correct until after an answer is submitted.
@@ -92,5 +119,5 @@ Data lives in `data\db.json`, so subjects, concepts, questions, and results surv
 
 - There is no login. Anyone who can open the app on the computer can use the teacher desk. That is intentional for a family PC.
 - The fallback generator is rule-based, so some drafts will sound stiff. Always skim them before approving.
-- OpenAI use needs a network connection and a paid key. It is never required.
+- Alibaba (DashScope) or OpenAI use needs a network connection and a paid key. They are never required. The Alibaba key must match the region or custom base URL you set.
 - The app is meant for local use on one computer (`localhost`), not as a public internet service.
